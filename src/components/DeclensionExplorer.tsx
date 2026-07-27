@@ -1,70 +1,194 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import declensions from "@/data/declensions.json";
-import { Slicer } from "@/components/Slicer";
+import { useEffect, useMemo, useState } from "react";
+import seedTopics from "@/data/topics.json";
+import { AppHeader } from "@/components/AppHeader";
+import { FilterSidebar } from "@/components/FilterSidebar";
 import { ResultsPanel } from "@/components/ResultsPanel";
+import { AddContentForm } from "@/components/AddContentForm";
+import { AddTopicForm } from "@/components/AddTopicForm";
 import {
-  CASE_OPTIONS,
-  PERSON_OPTIONS,
-  TYPE_OPTIONS,
+  emptySelectionMap,
   filterEntries,
+  optionsForDimension,
   toggleValue,
 } from "@/lib/filters";
-import type { DeclensionEntry } from "@/lib/types";
+import {
+  loadUserContent,
+  mergeCatalog,
+  saveUserContent,
+} from "@/lib/storage";
+import type {
+  GrammarEntry,
+  GrammarTopic,
+  UserContentStore,
+} from "@/lib/types";
 
-const DATA = declensions as DeclensionEntry[];
+const SEED = seedTopics as GrammarTopic[];
 
 export function DeclensionExplorer() {
-  const [persons, setPersons] = useState<Set<string>>(
-    () => new Set(["3. Person Singular - Maskulin"]),
-  );
-  const [types, setTypes] = useState<Set<string>>(
-    () => new Set(["01 - unbestimmter Artikel"]),
-  );
-  const [cases, setCases] = useState<Set<string>>(() => new Set(["Akkusativ"]));
+  const [store, setStore] = useState<UserContentStore>({
+    entriesByTopic: {},
+    customTopics: [],
+  });
+  const [hydrated, setHydrated] = useState(false);
+  const [topicId, setTopicId] = useState(SEED[0]?.id ?? "");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [selected, setSelected] = useState<Record<string, Set<string>>>({});
 
-  const results = useMemo(
-    () => filterEntries(DATA, persons, types, cases),
-    [persons, types, cases],
-  );
+  useEffect(() => {
+    const loaded = loadUserContent();
+    setStore(loaded);
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    saveUserContent(store);
+  }, [store, hydrated]);
+
+  const catalog = useMemo(() => mergeCatalog(SEED, store), [store]);
+  const topic = catalog.find((t) => t.id === topicId) ?? catalog[0];
+
+  useEffect(() => {
+    const current = catalog.find((t) => t.id === topicId) ?? catalog[0];
+    if (!current) return;
+    setSelected(emptySelectionMap(current.dimensions));
+    // Reset filters only when switching topics
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topicId]);
+
+  const optionsByKey = useMemo(() => {
+    if (!topic) return {};
+    return Object.fromEntries(
+      topic.dimensions.map((dim) => [
+        dim.key,
+        optionsForDimension(topic.entries, dim.key),
+      ]),
+    );
+  }, [topic]);
+
+  const results = useMemo(() => {
+    if (!topic) return [];
+    return filterEntries(topic.entries, topic.dimensions, selected);
+  }, [topic, selected]);
+
+  const userEntryIds = useMemo(() => {
+    if (!topic) return new Set<string>();
+    const userIds = new Set(
+      (store.entriesByTopic[topic.id] ?? []).map((e) => e.id),
+    );
+    // custom topics' seed entries are also user-owned
+    if (store.customTopics.some((t) => t.id === topic.id)) {
+      for (const e of topic.entries) userIds.add(e.id);
+    }
+    return userIds;
+  }, [store, topic]);
+
+  if (!topic) {
+    return <p className="hint">Kein Grammatikthema vorhanden.</p>;
+  }
+
+  function persist(next: UserContentStore) {
+    setStore(next);
+  }
+
+  function handleAddEntry(entry: GrammarEntry) {
+    const list = store.entriesByTopic[topic.id] ?? [];
+    persist({
+      ...store,
+      entriesByTopic: {
+        ...store.entriesByTopic,
+        [topic.id]: [...list, entry],
+      },
+    });
+  }
+
+  function handleDeleteEntry(id: string) {
+    const list = store.entriesByTopic[topic.id] ?? [];
+    const nextList = list.filter((e) => e.id !== id);
+    const nextCustom = store.customTopics.map((t) =>
+      t.id === topic.id
+        ? { ...t, entries: t.entries.filter((e) => e.id !== id) }
+        : t,
+    );
+    persist({
+      ...store,
+      customTopics: nextCustom,
+      entriesByTopic: {
+        ...store.entriesByTopic,
+        [topic.id]: nextList,
+      },
+    });
+  }
+
+  function handleAddTopic(newTopic: GrammarTopic) {
+    persist({
+      ...store,
+      customTopics: [...store.customTopics, newTopic],
+    });
+    setTopicId(newTopic.id);
+  }
 
   return (
-    <div className="explorer">
-      <div className="slicer-grid">
-        <Slicer
-          title="Person"
-          options={PERSON_OPTIONS}
-          selected={persons}
-          onToggle={(value) => setPersons((prev) => toggleValue(prev, value))}
-          onClear={() => setPersons(new Set())}
-          onSelectAll={() => setPersons(new Set(PERSON_OPTIONS))}
+    <div className={`app-shell${sidebarOpen ? " sidebar-open" : ""}`}>
+      <AppHeader
+        brand="Deklination"
+        title={topic.title}
+        description={topic.description}
+        topics={catalog.map((t) => ({ id: t.id, title: t.title }))}
+        activeTopicId={topic.id}
+        onTopicChange={setTopicId}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+      />
+
+      <div className="app-body">
+        <FilterSidebar
+          open={sidebarOpen}
+          dimensions={topic.dimensions}
+          optionsByKey={optionsByKey}
+          selected={selected}
+          onToggle={(key, value) =>
+            setSelected((prev) => ({
+              ...prev,
+              [key]: toggleValue(prev[key] ?? new Set(), value),
+            }))
+          }
+          onClear={(key) =>
+            setSelected((prev) => ({ ...prev, [key]: new Set() }))
+          }
+          onSelectAll={(key) =>
+            setSelected((prev) => ({
+              ...prev,
+              [key]: new Set(optionsByKey[key] ?? []),
+            }))
+          }
+          onClose={() => setSidebarOpen(false)}
         />
-        <Slicer
-          title="Art der Beschreibung"
-          options={TYPE_OPTIONS}
-          selected={types}
-          onToggle={(value) => setTypes((prev) => toggleValue(prev, value))}
-          onClear={() => setTypes(new Set())}
-          onSelectAll={() => setTypes(new Set(TYPE_OPTIONS))}
-        />
-        <Slicer
-          title="Fall"
-          options={CASE_OPTIONS}
-          selected={cases}
-          onToggle={(value) => setCases((prev) => toggleValue(prev, value))}
-          onClear={() => setCases(new Set())}
-          onSelectAll={() => setCases(new Set(CASE_OPTIONS))}
-        />
+
+        <main className="app-main">
+          <ResultsPanel
+            results={results}
+            dimensions={topic.dimensions}
+            userEntryIds={userEntryIds}
+            onDeleteUserEntry={handleDeleteEntry}
+          />
+
+          <AddContentForm
+            dimensions={topic.dimensions}
+            optionsByKey={optionsByKey}
+            onAdd={handleAddEntry}
+          />
+
+          <AddTopicForm onAdd={handleAddTopic} />
+
+          <p className="hint">
+            Tipp: Mehrfachauswahl wie Excel-Slicer — leere Auswahl = alle Werte.
+            Eigene Einträge und Themen bleiben in diesem Browser gespeichert.
+          </p>
+        </main>
       </div>
-
-      <ResultsPanel results={results} />
-
-      <p className="hint">
-        Tipp: Mehrfachauswahl wie Excel-Slicer — leere Auswahl = alle Werte.
-        Neue Einträge einfach in{" "}
-        <code>src/data/declensions.json</code> ergänzen.
-      </p>
     </div>
   );
 }

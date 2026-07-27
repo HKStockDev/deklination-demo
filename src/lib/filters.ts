@@ -1,28 +1,4 @@
-import type { DeclensionEntry, FilterKey } from "./types";
-
-export const PERSON_OPTIONS = [
-  "1. Person Singular",
-  "2. Person Singular",
-  "3. Person Singular - Maskulin",
-  "3. Person Singular - Feminin",
-  "3. Person Singular - Neutrum",
-  "1. Person Plural",
-  "2. Person Plural",
-  "3. Person Plural",
-] as const;
-
-export const TYPE_OPTIONS = [
-  "01 - unbestimmter Artikel",
-  "02 - bestimmter Artikel",
-  "Pronomen",
-] as const;
-
-export const CASE_OPTIONS = [
-  "Nominativ",
-  "Akkusativ",
-  "Dativ",
-  "Genitiv",
-] as const;
+import type { FilterDimension, GrammarEntry } from "./types";
 
 export function toggleValue(selected: Set<string>, value: string): Set<string> {
   const next = new Set(selected);
@@ -31,28 +7,51 @@ export function toggleValue(selected: Set<string>, value: string): Set<string> {
   return next;
 }
 
-export function filterEntries(
-  entries: DeclensionEntry[],
-  persons: Set<string>,
-  types: Set<string>,
-  cases: Set<string>,
-): DeclensionEntry[] {
-  return entries.filter((entry) => {
-    if (persons.size > 0 && !persons.has(entry.person)) return false;
-    if (types.size > 0 && !types.has(entry.type)) return false;
-    if (cases.size > 0 && !cases.has(entry.case)) return false;
-    return true;
-  });
+export function optionsForDimension(
+  entries: GrammarEntry[],
+  key: string,
+): string[] {
+  const seen = new Set<string>();
+  const options: string[] = [];
+  for (const entry of entries) {
+    const value = entry.values[key];
+    if (value && !seen.has(value)) {
+      seen.add(value);
+      options.push(value);
+    }
+  }
+  return options;
 }
 
-export function formatResult(result: string): { main: string; endings: string[] } {
+export function emptySelectionMap(
+  dimensions: FilterDimension[],
+): Record<string, Set<string>> {
+  return Object.fromEntries(dimensions.map((d) => [d.key, new Set<string>()]));
+}
+
+export function filterEntries(
+  entries: GrammarEntry[],
+  dimensions: FilterDimension[],
+  selected: Record<string, Set<string>>,
+): GrammarEntry[] {
+  return entries.filter((entry) =>
+    dimensions.every((dim) => {
+      const sel = selected[dim.key];
+      if (!sel || sel.size === 0) return true;
+      return sel.has(entry.values[dim.key] ?? "");
+    }),
+  );
+}
+
+export function formatResult(result: string): {
+  main: string;
+  endings: string[];
+} {
   const parts = result.split(/\s+/).filter(Boolean);
   if (parts.length === 1) return { main: parts[0], endings: [] };
   return { main: parts[0], endings: parts.slice(1) };
 }
 
-export const FILTER_LABELS: Record<FilterKey, string> = {
-  person: "Person",
-  type: "Art der Beschreibung",
-  case: "Fall",
-};
+export function createEntryId(prefix = "user"): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}

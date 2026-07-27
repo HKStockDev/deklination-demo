@@ -1,13 +1,21 @@
 "use client";
 
-import type { DeclensionEntry } from "@/lib/types";
+import type { FilterDimension, GrammarEntry } from "@/lib/types";
 import { formatResult } from "@/lib/filters";
 
 type ResultsPanelProps = {
-  results: DeclensionEntry[];
+  results: GrammarEntry[];
+  dimensions: FilterDimension[];
+  userEntryIds: Set<string>;
+  onDeleteUserEntry?: (id: string) => void;
 };
 
-export function ResultsPanel({ results }: ResultsPanelProps) {
+export function ResultsPanel({
+  results,
+  dimensions,
+  userEntryIds,
+  onDeleteUserEntry,
+}: ResultsPanelProps) {
   return (
     <section className="results" aria-live="polite">
       <header className="results-header">
@@ -19,14 +27,15 @@ export function ResultsPanel({ results }: ResultsPanelProps) {
 
       {results.length === 0 ? (
         <p className="results-empty">
-          Keine Treffer — passen Sie die Filter an.
+          Keine Treffer — passen Sie die Filter an oder fügen Sie Inhalte hinzu.
         </p>
       ) : (
         <ul className="results-list">
           {results.map((entry) => {
             const { main, endings } = formatResult(entry.result);
+            const isUser = userEntryIds.has(entry.id);
             return (
-              <li key={`${entry.person}-${entry.type}-${entry.case}`}>
+              <li key={entry.id}>
                 <article className="result-card">
                   <p className="result-value">
                     <span className="result-main">{main}</span>
@@ -35,21 +44,26 @@ export function ResultsPanel({ results }: ResultsPanelProps) {
                         {ending}
                       </span>
                     ))}
+                    {isUser && <span className="result-badge">Neu</span>}
                   </p>
                   <dl className="result-meta">
-                    <div>
-                      <dt>Person</dt>
-                      <dd>{entry.person}</dd>
-                    </div>
-                    <div>
-                      <dt>Beschreibung</dt>
-                      <dd>{entry.type}</dd>
-                    </div>
-                    <div>
-                      <dt>Fall</dt>
-                      <dd>{entry.case}</dd>
-                    </div>
+                    {dimensions.map((dim) => (
+                      <div key={dim.key}>
+                        <dt>{dim.label}</dt>
+                        <dd>{entry.values[dim.key]}</dd>
+                      </div>
+                    ))}
                   </dl>
+                  {isUser && onDeleteUserEntry && (
+                    <button
+                      type="button"
+                      className="result-delete"
+                      onClick={() => onDeleteUserEntry(entry.id)}
+                      title="Eintrag entfernen"
+                    >
+                      Entfernen
+                    </button>
+                  )}
                 </article>
               </li>
             );
